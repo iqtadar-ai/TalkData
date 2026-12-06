@@ -112,6 +112,27 @@ def _normalize_expression(df: pd.DataFrame, new_column: str, expression: str) ->
     return pattern.sub(repl, expr)
 
 
+
+def _fuzzy_fix_names(df: pd.DataFrame, expr: str) -> str:
+    """Replace leftover unknown words (typos like 'bouns') with the closest column name."""
+    lookup = {}
+    for c in df.columns:
+        lookup.setdefault(_norm(c), c)
+    keys = list(lookup)
+    skip = {'and', 'or', 'not', 'in', 'True', 'False', 'None'}
+
+    pattern = re.compile(r"`[^`]*`|'[^']*'|\"[^\"]*\"|\b([A-Za-z_]\w*)\b(?!\s*\()")
+
+    def repl(m):
+        word = m.group(1)
+        if word is None or word in skip:
+            return m.group(0)
+        hit = difflib.get_close_matches(_norm(word), keys, n=1, cutoff=0.7)
+        return f"`{lookup[hit[0]]}`" if hit else m.group(0)
+
+    return pattern.sub(repl, expr)
+
+
 # =====================================================================================
 #                                Data transformation tools
 # =====================================================================================
