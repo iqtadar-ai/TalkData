@@ -11,15 +11,10 @@ from django.core.files.storage import FileSystemStorage
 from django.shortcuts import render, redirect
 from supabase import create_client, Client
 
-<<<<<<< HEAD
-from .utils import auto_log_to_supabase
-
-# ---------- Load uploaded file into a DataFrame ----------
-=======
 from .ai_agent import get_tool_calls, explain_results, AIServiceUnavailable
 from . import tools  # noqa: F401  (importing registers the tools)
 from .tool_registry import TOOLS, TOOL_TYPES
-from .utils import generate_diff_stats
+from .utils import generate_diff_stats, auto_log_to_supabase
 
 MAX_RETRIES = 2          # how many times Gemini may fix its own mistake
 MAX_CHAT_MESSAGES = 60   # keeps the session small
@@ -36,7 +31,6 @@ class NoToolCalls(Exception):
 
 
 # ---------- File helpers ----------
->>>>>>> main
 
 def load_uploaded_dataframe(path):
     if path.endswith('.csv'):
@@ -92,9 +86,11 @@ def parse_tool_calls(response):
 
 
 def execute_calls(df, calls):
-    """Run every tool on the FULL dataframe. Returns (df, analysis_cards, changed)."""
+    """Run every tool on the FULL dataframe. Returns (df, analysis_cards, changed, tools_used, tools_details)."""
     cards = []
     changed = False
+    tools_used = []
+    tools_details = []
 
     for call in calls:
         if not isinstance(call, dict):
@@ -102,6 +98,14 @@ def execute_calls(df, calls):
 
         tool_name = call.get('tool')
         args = call.get('args') or {}
+
+        if isinstance(tool_name, str):
+            tools_used.append(tool_name)
+            if isinstance(args, dict) and args:
+                arg_str = ", ".join(f"{k}={v}" for k, v in args.items())
+                tools_details.append(f"{tool_name}({arg_str})")
+            else:
+                tools_details.append(f"{tool_name}()")
 
         if not isinstance(tool_name, str):
             raise ValueError(f"'tool' must be a text string, got {type(tool_name).__name__}.")
@@ -121,7 +125,7 @@ def execute_calls(df, calls):
         else:
             cards.append(result)
 
-    return df, cards, changed
+    return df, cards, changed, tools_used, tools_details
 
 
 def run_command(command, df):
@@ -133,6 +137,8 @@ def run_command(command, df):
     columns = df.columns.tolist()
     prompt = command
     last_error = None
+    last_tools = []
+    last_details = []
 
     for _ in range(MAX_RETRIES + 1):
         response = get_tool_calls(prompt, columns)
@@ -141,6 +147,11 @@ def run_command(command, df):
 
         try:
             calls = parse_tool_calls(response)
+            last_tools = [c.get('tool', 'Unknown') for c in calls if isinstance(c, dict)]
+            last_details = [
+                f"{c.get('tool', 'Unknown')}({', '.join(f'{k}={v}' for k, v in (c.get('args') or {}).items())})"
+                for c in calls if isinstance(c, dict)
+            ]
             return execute_calls(df, calls)
         except (NoToolCalls, AIServiceUnavailable):
             raise
@@ -152,7 +163,10 @@ def run_command(command, df):
                 f"Fix the problem and return corrected tool calls."
             )
 
-    raise ValueError(f'Failed after {MAX_RETRIES + 1} attempts. Last error: {last_error}')
+    err = ValueError(f'Failed after {MAX_RETRIES + 1} attempts. Last error: {last_error}')
+    err.tools_used = last_tools
+    err.tools_details = last_details
+    raise err
 
 
 # ---------- Preview ----------
@@ -214,20 +228,21 @@ def home(request):
 
             ai_text = "I've processed your request."
             stats = []
-<<<<<<< HEAD
-            
+            dataset_changed = False
+            new_df = df
+
             is_success = False
             tools_string_clean = "None"
             notes_string = "Execution bypassed or failed early."
-=======
-            dataset_changed = False
-            new_df = df
->>>>>>> main
 
+            start_time = time.perf_counter()
             try:
-                start_time = time.perf_counter()
-                new_df, analysis_cards, dataset_changed = run_command(command, df)
+                new_df, analysis_cards, dataset_changed, tools_used, tools_details = run_command(command, df)
                 exec_time = round(time.perf_counter() - start_time, 2)
+
+                is_success = True
+                tools_string_clean = ", ".join(tools_used) if tools_used else "None"
+                notes_string = "Args used: " + "; ".join(tools_details) if tools_details else "No args"
 
                 if dataset_changed:
                     stats.extend(generate_diff_stats(
@@ -251,160 +266,23 @@ def home(request):
 
             except AIServiceUnavailable as e:
                 ai_text = f"AI Service Unavailable: {e}"
+                tools_string_clean = "AIServiceUnavailable"
+                notes_string = str(e)
             except NoToolCalls:
                 ai_text = "I couldn't find that exact column in the dataset. Please check the spelling and try again."
+                tools_string_clean = "NoToolCalls"
+                notes_string = "AI returned empty tool calls."
             except Exception as e:
-<<<<<<< HEAD
-                ai_text = f"AI error: {str(e)}"
-                ai_call_failed = True
-
-            if not ai_call_failed:
-                cleaned = response.replace('```json', '').replace('```', '').strip()
-
-                try:
-                    tool_calls = json.loads(cleaned)
-                    
-                    # Guardrail: Catch if the AI refused to guess and returned an empty array
-                    if not tool_calls:
-                        ai_text = "I couldn't find that exact column in the dataset. Please check the spelling and try again."
-                        ai_call_failed = True
-                    
-                    if not ai_call_failed:
-                        if isinstance(tool_calls, dict):
-                            tool_calls = [tool_calls]
-
-                        analysis_cards = []
-                        context.setdefault('charts', [])
-                        
-                        tools_used_clean = []
-                        tools_used_details = []
-                        
-                        for call in tool_calls:
-                            if not isinstance(call, dict):
-                                raise ValueError("AI hallucinated the JSON structure. Expected a dictionary.")
-
-                            tool_name = call.get('tool')
-                            args = call.get('args') or {}
-
-                            if tool_name:
-                                tools_used_clean.append(tool_name)
-                                
-                                                        
-                                if args:
-                                    arg_str = ", ".join([f"{k}={v}" for k, v in args.items()])
-                                    tools_used_details.append(f"{tool_name}({arg_str})")
-                                else:
-                                    # If no args, just log it as function()
-                                    tools_used_details.append(f"{tool_name}()")
-                                    
-                                    
-                            if not isinstance(tool_name, str):
-                                raise ValueError("AI schema error: 'tool' must be a text string.")
-
-                            if tool_name not in TOOLS:
-                                raise ValueError(f"AI hallucinated an unknown tool: '{tool_name}'")
-
-                            if tool_name in TOOLS:
-                                tool = TOOLS[tool_name]
-                                result = tool(df, **args)
-
-                                if TOOL_TYPES.get(tool_name) == 'transform':
-                                    df = result
-                                    dataset_changed = True
-                                else:
-                                    analysis_cards.append(result)
-                        
-                        # ... (your for loop ends here) ...
-                        
-                        is_success = True
-                        tools_string_clean = ", ".join(tools_used_clean)
-                        notes_string = "Args used: " + "; ".join(tools_used_details)
-                        
-                        # ⏱️ 1. CALCULATE TIME HERE SO STATS CAN USE IT
-                        end_time = time.perf_counter()
-                        exec_time = round(end_time - start_time, 2)
-
-                        # Build stats if dataset changed
-                        if dataset_changed:
-                            new_shape = df.shape
-                            new_cols = set(df.columns)
-                            stats.extend(generate_diff_stats(old_shape, old_cols, new_shape, new_cols))
-                            ai_text = "I've updated the dataset based on your instructions."
-
-                        # Generate LLM explanation if there are analysis cards
-                        if analysis_cards:
-                            try:
-                                charts = [c for c in analysis_cards if c.get('type') == 'chart']
-                                context['charts'] = charts
-                                if charts:
-                                    ai_text = "I've generated the visualization for you. It's ready in the Visualization tab."
-                                else:
-                                    ai_text = explain_results(command, analysis_cards)
-                            except Exception as e:
-                                ai_text = f"Successfully calculated, but failed to generate summary: {str(e)}"
-                            except Exception:
-                                pass
-
-                        # This is now SAFE because exec_time was calculated above
-                        stats.append({"label": "Execution time", "value": f"{exec_time} seconds"})
-
-                except json.JSONDecodeError:
-                    ai_text = "Could not parse the AI response. Please try phrasing it differently."
-                    is_success = False
-                    tools_string_clean = "JSON Decode Error"
-                    notes_string = "Failed to parse JSON output."
-                    
-                except Exception as e:
-                    failed_tool = locals().get('tool_name', 'Unknown')
-                    failed_args = locals().get('args') or {}
-                    
-                    tools_string_clean = failed_tool
-                    
-                    # Safely format the failed tool string
-                    if failed_args:
-                        arg_str = ", ".join([f"{k}={v}" for k, v in failed_args.items()])
-                        notes_string = f"{failed_tool}({arg_str})" 
-                    else:
-                        notes_string = f"{failed_tool}()"
-                    
-                    ai_text = f"Error running '{failed_tool}' with args {failed_args}: {str(e)}"
-                    is_success = False    
-                 
-                # ⏱️ 4. RE-CALCULATE TIME FOR THE LOGGER
-                # If an error skipped the try block, exec_time wouldn't exist out here.
-                # Calculating it again guarantees the logger always has the total time.
-                
-                final_end_time = time.perf_counter()
-                final_exec_time = round(final_end_time - start_time, 2)
-                # 🎯 AUTO-LOGGER 
-                try:
-                    current_dataset = request.session.get('dataset_name', 'Unknown Dataset')
-                    
-                    
-                    final_tools = locals().get('tools_string_clean', 'No Tool (API Failed/Empty)')
-                    final_notes = locals().get('notes_string', 'Execution failed before tool parsing.')
-                    final_status = locals().get('is_success', False)
-                    
-                    
-                    auto_log_to_supabase(
-                        prompt=command, 
-                        df=df, 
-                        tool_name=final_tools, # Will now look like "statistic(stat_type=mean)"
-                        is_success=final_status, 
-                        execution_time=final_exec_time,
-                        dataset_name=current_dataset, # Passing the real name!
-                        notes=final_notes  # Now includes the args used for the tool
-                    )
-                except Exception as log_error:
-                    print(f"Supabase Logger failed silently: {log_error}")
-                    
-                    
-=======
                 # Nothing was saved, so the dataset is exactly as it was.
                 ai_text = f"I couldn't complete that request. {e}"
                 dataset_changed = False
+                failed_tools = getattr(e, 'tools_used', [])
+                failed_details = getattr(e, 'tools_details', [])
+                tools_string_clean = ", ".join(failed_tools) if failed_tools else "Error"
+                notes_string = "; ".join(failed_details) if failed_details else str(e)
 
->>>>>>> main
+            final_exec_time = round(time.perf_counter() - start_time, 2)
+
             if dataset_changed:
                 df = new_df
                 new_path = save_internal_dataframe(df)
@@ -425,6 +303,21 @@ def home(request):
                 request.session['history_index'] = len(history) - 1
                 request.session['dataset_path'] = new_path
                 internal_path = new_path
+
+            # ---------- Auto-Logger (Supabase) ----------
+            try:
+                current_dataset = request.session.get('dataset_name', 'Unknown Dataset')
+                auto_log_to_supabase(
+                    prompt=command,
+                    df=df,
+                    tool_name=tools_string_clean,
+                    is_success=is_success,
+                    execution_time=final_exec_time,
+                    dataset_name=current_dataset,
+                    notes=notes_string,
+                )
+            except Exception as log_error:
+                print(f"Supabase Logger failed silently: {log_error}")
 
             chat_history.append({
                 "role": "ai", "text": ai_text, "stats": stats,
@@ -452,13 +345,9 @@ def home(request):
             request.session['dataset_path'] = new_path
             request.session['history'] = [new_path]
             request.session['history_index'] = 0
-<<<<<<< HEAD
             request.session['dataset_name'] = file.name
-            
-=======
             internal_path = new_path
             df = new_df
->>>>>>> main
             context['message'] = 'Dataset uploaded successfully.'
         except Exception as e:
             context['error'] = str(e)
@@ -519,8 +408,6 @@ def redo_action(request):
         request.session.modified = True
     return redirect('home')
 
-<<<<<<< HEAD
-=======
 
 # ------------------------------ matrix testing ------------------------------
 
@@ -561,4 +448,3 @@ def test_matrix(request):
         return redirect('test_matrix')
 
     return render(request, 'assistant/matrix.html')
->>>>>>> main

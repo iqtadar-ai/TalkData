@@ -428,7 +428,6 @@ def count_values(df: pd.DataFrame, column: str, target_value: str = "") -> dict:
         target_value: (Optional) The specific value to count. Leave empty to count all unique values.
     """
     real_col = resolve_column(df, column)
-<<<<<<< HEAD
     
     if target_value:
         # User asked for a specific value (case-insensitive string match)
@@ -446,28 +445,6 @@ def count_values(df: pd.DataFrame, column: str, target_value: str = "") -> dict:
 #                                      Calculate Statistic Tool
 #===================================================================================================
     
-=======
-    s = df[real_col]
-
-    if target_value not in ("", None):
-        target = str(target_value).strip().lower()
-        count = int((s.astype('string').str.strip().str.lower() == target).sum())
-        return {
-            'type': 'metric_list',
-            'title': f"Count in {real_col}",
-            'items': [{'label': str(target_value), 'value': count}],
-            'insight': f"'{target_value}' appears {count:,} times in {real_col}.",
-        }
-
-    vc = s.value_counts()
-    items = [{'label': str(k), 'value': int(v)} for k, v in vc.head(TOP_N).items()]
-    insight = f"{items[0]['label']} is the most common value ({items[0]['value']:,})." if items else None
-    if len(vc) > TOP_N:
-        insight = f"Top {TOP_N} of {len(vc):,} unique values. " + (insight or '')
-    return {'type': 'metric_list', 'title': f"Counts of {real_col}", 'items': items, 'insight': insight}
-
-
->>>>>>> main
 @tool('analysis')
 def calculate_statistic(df, column_name: str, stat_type: str):
     """
